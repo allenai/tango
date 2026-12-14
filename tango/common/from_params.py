@@ -20,7 +20,6 @@ from typing import (
     get_type_hints,
 )
 
-from tango.common.det_hash import DetHashWithVersion
 from tango.common.exceptions import ConfigurationError
 from tango.common.lazy import Lazy
 from tango.common.params import Params
@@ -674,12 +673,17 @@ def construct_arg(
         return popped_params
 
 
-class FromParams(DetHashWithVersion):
+class FromParams:
     """
     Mixin to give a :meth:`from_params` method to classes. We create a distinct base class for this
     because sometimes we want non :class:`~tango.common.Registrable`
     classes to be instantiatable ``from_params``.
     """
+
+
+    # If a subclass sets this, it is included in the deterministic hash of its
+    # instances, so bumping it invalidates cached results from older versions.
+    VERSION: Optional[str] = None
 
     @classmethod
     def from_params(

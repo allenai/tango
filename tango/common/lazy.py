@@ -2,7 +2,7 @@ import copy
 import inspect
 from typing import Any, Callable, Dict, Generic, Optional, Type, TypeVar, Union, cast
 
-from .det_hash import CustomDetHash, DetHashWithVersion
+from .det_hash import CustomDetHash
 from .params import Params
 
 T = TypeVar("T")
@@ -130,9 +130,7 @@ class Lazy(Generic[T], CustomDetHash):
                         if return_type != inspect.Signature.empty:
                             class_to_construct = return_type
 
-        if isinstance(class_to_construct, type) and issubclass(
-            class_to_construct, DetHashWithVersion
-        ):
+        if isinstance(class_to_construct, type) and hasattr(class_to_construct, "VERSION"):
             return class_to_construct.VERSION, self
         else:
             return self
