@@ -61,39 +61,6 @@ class DetHashFromInitParams(CustomDetHash):
         return self._det_hash_object
 
 
-class DetHashWithVersion(CustomDetHash):
-    """
-    Add this class as a mixin base class to make sure your class's det_hash can be modified
-    by altering a static ``VERSION`` member of your class.
-
-    Let's say you are working on training a model. Whenever you change code that's part of your experiment,
-    you have to change the :attr:`~tango.step.Step.VERSION` of the step that's running that code to tell
-    Tango that the step has changed and should be re-run. But if
-    you are training your model using Tango's built-in :class:`~tango.integrations.torch.TorchTrainStep`,
-    how do you change the version of the step? The answer is, leave the version of the step alone, and
-    instead add a :attr:`VERSION` to your model by deriving from this class:
-
-    .. code-block:: Python
-
-        class MyModel(DetHashWithVersion):
-            VERSION = "001"
-
-            def __init__(self, ...):
-                ...
-    """
-
-    VERSION: Optional[str] = None
-
-    def det_hash_object(self) -> Any:
-        """
-        Returns a tuple of :attr:`~tango.common.det_hash.DetHashWithVersion.VERSION` and this instance itself.
-        """
-        if self.VERSION is not None:
-            return self.VERSION, self
-        else:
-            return None  # When you return `None` from here, it falls back to just hashing the object itself.
-
-
 _PICKLE_PROTOCOL = 4
 
 
@@ -108,8 +75,8 @@ class _DetHashPickler(dill.Pickler):
         # So we keep track of how many times recursively we are trying to pickle the
         # same object. We only call `det_hash_object()` the first time. We assume that
         # if `det_hash_object()` returns `self` in any way, we want the second time
-        # to just pickle the object as normal. `DetHashWithVersion` takes advantage
-        # of this ability.
+        # to just pickle the object as normal. Versioned objects rely on
+        # this: the second time, they are pickled as normal.
         self.recursively_pickled_ids: MutableMapping[int, int] = collections.Counter()
 
     def save(self, obj, save_persistent_id=True):
@@ -118,13 +85,27 @@ class _DetHashPickler(dill.Pickler):
         self.recursively_pickled_ids[id(obj)] -= 1
 
     def persistent_id(self, obj: Any) -> Any:
-        if isinstance(obj, CustomDetHash) and self.recursively_pickled_ids[id(obj)] <= 1:
-            det_hash_object = obj.det_hash_object()
-            if det_hash_object is not None:
-                return obj.__class__.__module__, obj.__class__.__qualname__, det_hash_object
-            else:
-                return None
-        elif isinstance(obj, type):
+        if self.recursively_pickled_ids[id(obj)] <= 1:
+            # If the object's class defines a `VERSION`, include it in the hash, so
+            # that bumping the version changes the hash. Classes without a `VERSION`,
+            # or with `VERSION = None`, are hashed exactly as before.
+            version = None if isinstance(obj, type) else getattr(type(obj), "VERSION", None)
+            if isinstance(obj, CustomDetHash):
+                det_hash_object = obj.det_hash_object()
+                if det_hash_object is not None:
+                    if version is not None:
+                        return (
+                            obj.__class__.__module__,
+                            obj.__class__.__qualname__,
+                            version,
+                            det_hash_object,
+                        )
+                    return obj.__class__.__module__, obj.__class__.__qualname__, det_hash_object
+                elif version is None:
+                    return None
+            if version is not None:
+                return obj.__class__.__module__, obj.__class__.__qualname__, version, obj
+        if isinstance(obj, type):
             return obj.__module__, obj.__qualname__
         elif callable(obj):
             if hasattr(obj, "__module__") and hasattr(obj, "__qualname__"):
@@ -151,6 +132,9 @@ def det_hash(o: Any) -> str:
 
     If you want to override how we calculate the deterministic hash, derive from the
     :class:`CustomDetHash` class and implement :meth:`CustomDetHash.det_hash_object()`.
+
+    If an object's class defines a ``VERSION`` attribute that is not ``None``, the
+    version is included in the hash, so bumping it changes the hash.
     """
     m = hashlib.blake2b()
     with io.BytesIO() as buffer:
